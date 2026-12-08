@@ -1,1 +1,166 @@
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+from datetime import datetime
+from dotenv import load_dotenv
+from openai import OpenAI
+from supabase import create_client
+import os
 
+load_dotenv()
+
+app = Flask(__name__)
+CORS(app)
+
+# API Configuration
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+ai_client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
+
+supabase = (
+    create_client(SUPABASE_URL, SUPABASE_KEY)
+    if SUPABASE_URL and SUPABASE_KEY
+    else None
+)
+
+
+@app.route("/")
+def home():
+    return jsonify({
+        "application": "Serene",
+        "message": "Welcome to Serene Mental Wellness",
+        "status": "Running"
+    })
+
+
+# AI COMPANION
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    if not ai_client:
+        return jsonify({"error": "AI service is not configured"}), 503
+
+    data = request.get_json() or {}
+    message = data.get("message", "").strip()
+
+    if not message:
+        return jsonify({"error": "Message is required"}), 400
+
+    try:
+        response = ai_client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are Serene, a warm and empathetic "
+                        "mental wellness companion. Listen without "
+                        "judgment, offer supportive coping strategies, "
+                        "and never diagnose or replace professional care. "
+                        "For immediate danger, encourage contacting "
+                        "local emergency services or a trusted person."
+                    )
+                },
+                {"role": "user", "content": message}
+            ]
+        )
+
+        return jsonify({
+            "reply": response.choices[0].message.content
+        })
+
+    except Exception:
+        return jsonify({"error": "Unable to process your message"}), 500
+
+
+# MOOD TRACKER
+@app.route("/api/mood", methods=["POST"])
+def save_mood():
+    data = request.get_json() or {}
+
+    mood = data.get("mood", "").strip()
+    note = data.get("note", "").strip()
+
+    if not mood:
+        return jsonify({"error": "Mood is required"}), 400
+
+    record = {
+        "mood": mood,
+        "note": note,
+        "created_at": datetime.utcnow().isoformat()
+    }
+
+    if supabase:
+        result = supabase.table("moods").insert(record).execute()
+        return jsonify({
+            "message": "Mood saved successfully",
+            "data": result.data
+        })
+
+    return jsonify({
+        "message": "Mood received (database not configured)",
+        "data": record
+    })
+
+
+# MOOD HISTORY
+@app.route("/api/moods", methods=["GET"])
+def get_moods():
+    if not supabase:
+        return jsonify({"error": "Database is not configured"}), 503
+
+    result = (
+        supabase.table("moods")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    return jsonify(result.data)
+
+
+# DAILY AFFIRMATION
+@app.route("/api/affirmation", methods=["GET"])
+def affirmation():
+    affirmations = [
+        "You are doing better than you think.",
+        "You deserve kindness, especially from yourself.",
+        "Small steps are still progress.",
+        "It is okay to take things one day at a time.",
+        "Your feelings are valid.",
+        "You are allowed to rest.",
+        "Every day is a new opportunity."
+    ]
+
+    import random
+
+    return jsonify({
+        "affirmation": random.choice(affirmations)
+    })
+
+
+# EMERGENCY SUPPORT
+@app.route("/api/emergency", methods=["GET"])
+def emergency():
+    return jsonify({
+        "message": "You are not alone. Please reach out for support.",
+        "emergency_number_india": "112",
+        "instructions": [
+            "Contact someone you trust.",
+            "Move to a safe place if possible.",
+            "Contact emergency services if you are in immediate danger."
+        ]
+    })
+
+
+# HEALTH CHECK
+@app.route("/api/health", methods=["GET"])
+def health():
+    return jsonify({
+        "status": "healthy",
+        "application": "Serene"
+    })
+
+
+if __name__ == "__main__":
+    app.run(debug=True, port=5000)
